@@ -354,7 +354,7 @@ def gerar_ntsl_aberto_real(df_base, spot_ref, rep_map, tag_periodo, max_linhas=2
         "end;"
     )
 st.title("📊 Leitor Diário de Posições B3 — WIN / IBOV (Até 50 Arquivos)")
-st.caption("Suba até 50 arquivos (.ZIP, .CSV ou .PDF) de uma vez. Cada dia gera seu próprio gráfico com legenda simples e o gerador do Profit Pro exibe o valor real em aberto por nível.")
+st.caption("Suba até 50 arquivos (.ZIP, .CSV ou .PDF) de uma vez. O dia mais recente entra em D0 no topo, empurrando os anteriores para D-1, D-2, D-3.")
 
 with st.expander("📖 Guia Rápido de Leitura (Calls − Puts • Vários Dias • Toque no 1 Minuto)", expanded=True):
     st.markdown(
@@ -366,7 +366,7 @@ with st.expander("📖 Guia Rápido de Leitura (Calls − Puts • Vários Dias 
 • <span style="color:#FF5252;"><b>Vermelha grande abaixo de REF:</b></span> muitas Puts abaixo do preço — atua como suporte se houver absorção, mas acelera a queda se perdida com candle cheio e agressão vendedora.<br>
 • <span style="color:#FFD600;"><b>Cor invertida (vermelha acima ou verde abaixo de REF):</b></span> proteção ou aposta contra o movimento; se perder força ao tocar, favorece volta para perto de <b>REF</b>.<br>
 • <b>Faixa quase vazia entre barras grandes:</b> pouca trava de opções — ao romper uma barra forte, o preço tende a andar mais rápido até a próxima barra grande.<br><br>
-<b>2. Comparando vários dias seguidos (Dia 1, Dia 2, Dia 3...)</b><br>
+<b>2. Comparando vários dias seguidos (D0, D-1, D-2...)</b><br>
 • <b>Nível crescendo dia após dia:</b> faixa institucional forte — vale marcar como linha fixa no Profit Pro.<br>
 • <b>Nível que encolheu ou sumiu:</b> posição desmontada ou rolada; perde força como teto ou piso.<br>
 • <b>Nível novo longe de REF:</b> novo alvo ou nova proteção montada naquele pregão.<br><br>
@@ -394,36 +394,6 @@ if arquivos:
         arquivos = arquivos[:50]
 
     por_dia = {}
-    for arq in arquivos:
-        item = ler_arquivo_posicoes(arq, win_ref)
-        chave = item["data"]
-        if chave not in por_dia:
-            por_dia[chave] = {
-                "data": item["data"],
-                "ordem": item["ordem"],
-                "arquivos": [item["arquivo"]],
-                "win": [item["win"]] if not item["win"].empty else [],
-            }
-        else:
-            por_dia[chave]["arquivos"].append(item["arquivo"])
-            if not item["win"].empty:
-                por_dia[chave]["win"].append(item["win"])
-
-    dias_ordenados = sorted(por_dia.values(), key=lambda x: x["ordem"])
-
-    rep_win = {}
-    todos_dfs = []
-    for bloco in dias_ordenados:
-        if bloco["win"]:
-            df_tmp_w = pd.concat(bloco["win"], ignore_index=True)
-            todos_dfs.append(df_tmp_w)
-            grp_tmp_w = df_tmp_w.groupby("Nivel")["Aberto"].sum()
-            for nv in grp_tmp_w[grp_tmp_w > 0].index:
-                rep_win[int(nv)] = rep_win.get(int(nv), 0) + 1
-
-    st.success(f"{len(arquivos)} arquivo(s) lido(s) e organizado(s) em {len(dias_ordenados)} dia(s).")
-
-      por_dia = {}
     for pos_envio, arq in enumerate(arquivos):
         item = ler_arquivo_posicoes(arq, win_ref)
         chave = item["data"]
@@ -467,7 +437,6 @@ if arquivos:
             st.markdown(leg_w, unsafe_allow_html=True)
         else:
             st.info("Sem séries de opções de ações/IBOV neste dia.")
-
 
     st.markdown("### 📟 GERADOR DE INDICADOR PROFIT PRO — VALOR REAL EM ABERTO (WIN / IBOV)")
     opcoes_ntsl = ["Consolidado (Todos os dias enviados)"] + [f"{b['data']}" for b in dias_ordenados]
