@@ -75,7 +75,6 @@ def extrair_data_nome(nome_arq, fallback):
     if m_iso:
         return f"{m_iso.group(3)}/{m_iso.group(2)}/{m_iso.group(1)}", f"{m_iso.group(1)}{m_iso.group(2)}{m_iso.group(3)}"
     return fallback, nome_arq
-
 def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
     nome_up = arq.name.upper()
     arq.seek(0)
@@ -315,9 +314,31 @@ def montar_grafico_e_legenda(df_dia, spot_ref, nome_ativo, data_dia, repeticoes_
         f'</div>'
     )
     return fig, legenda
-
 st.title("📊 Leitor Diário de Posições B3 (Até 50 Arquivos)")
 st.caption("Suba até 50 arquivos (.ZIP, .CSV ou .PDF) de uma vez. Arquivos da mesma data são somados automaticamente e cada dia ganha seu próprio gráfico com legenda simples.")
+
+with st.expander("📖 Guia Rápido de Leitura (Calls − Puts • Vários Dias • Toque no 1 Minuto)", expanded=True):
+    st.markdown(
+        """
+<div class="legenda-box" style="margin-top:0; margin-bottom:4px;">
+<b>Cada barra mostra o saldo líquido de opções (Calls − Puts) naquela faixa.</b> Ela não separa sozinha quem comprou ou vendeu, então junte cor, posição da linha azul (<b>REF</b>) e reação do candle no Profit Pro:<br><br>
+<b>1. O que cada barra indica</b><br>
+• <span style="color:#00E676;"><b>Verde grande acima de REF:</b></span> muitas Calls acima do preço — atua como ímã na subida com fluxo e como região de briga/teto se chegar esticado.<br>
+• <span style="color:#FF5252;"><b>Vermelha grande abaixo de REF:</b></span> muitas Puts abaixo do preço — atua como suporte se houver absorção, mas acelera a queda se perdida com candle cheio e agressão vendedora.<br>
+• <span style="color:#FFD600;"><b>Cor invertida (vermelha acima ou verde abaixo de REF):</b></span> proteção ou aposta contra o movimento; se perder força ao tocar, favorece volta para perto de <b>REF</b>.<br>
+• <b>Faixa quase vazia entre barras grandes:</b> pouca trava de opções — ao romper uma barra forte, o preço tende a andar mais rápido até a próxima barra grande.<br><br>
+<b>2. Comparando vários dias seguidos (Dia 1, Dia 2, Dia 3...)</b><br>
+• <b>Nível crescendo dia após dia:</b> faixa institucional forte — vale marcar como linha fixa no Profit Pro.<br>
+• <b>Nível que encolheu ou sumiu:</b> posição desmontada ou rolada; perde força como teto ou piso.<br>
+• <b>Nível novo longe de REF:</b> novo alvo ou nova proteção montada naquele pregão.<br><br>
+<b>3. Validação no toque (1 minuto do Profit Pro)</b><br>
+• <b>Rejeição (pavio + agressão contrária):</b> favorece reversão/realização de volta para a faixa anterior.<br>
+• <b>Rompimento (fechamento fora + agressão a favor):</b> evite ir contra; o nível tende a virar apoio até a próxima barra grande.<br>
+• <b>Cruzou devagar e sem volume:</b> trate como ruído e aguarde confirmação clara no candle (o <code>COTAHIST</code> mistura séries e vencimentos, então o candle ao vivo é o filtro final).
+</div>
+""",
+        unsafe_allow_html=True,
+    )
 
 c1, c2 = st.columns(2)
 with c1:
