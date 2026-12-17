@@ -423,8 +423,43 @@ if arquivos:
 
     st.success(f"{len(arquivos)} arquivo(s) lido(s) e organizado(s) em {len(dias_ordenados)} dia(s).")
 
+      por_dia = {}
+    for pos_envio, arq in enumerate(arquivos):
+        item = ler_arquivo_posicoes(arq, win_ref)
+        chave = item["data"]
+        tem_data_num = item["ordem"].isdigit()
+        chave_ordem = (1, int(item["ordem"]), pos_envio) if tem_data_num else (2, pos_envio, 0)
+        if chave not in por_dia:
+            por_dia[chave] = {
+                "data": item["data"],
+                "ordem": chave_ordem,
+                "arquivos": [item["arquivo"]],
+                "win": [item["win"]] if not item["win"].empty else [],
+            }
+        else:
+            if chave_ordem > por_dia[chave]["ordem"]:
+                por_dia[chave]["ordem"] = chave_ordem
+            por_dia[chave]["arquivos"].append(item["arquivo"])
+            if not item["win"].empty:
+                por_dia[chave]["win"].append(item["win"])
+
+    dias_ordenados = sorted(por_dia.values(), key=lambda x: x["ordem"], reverse=True)
+
+    rep_win = {}
+    todos_dfs = []
+    for bloco in dias_ordenados:
+        if bloco["win"]:
+            df_tmp_w = pd.concat(bloco["win"], ignore_index=True)
+            todos_dfs.append(df_tmp_w)
+            grp_tmp_w = df_tmp_w.groupby("Nivel")["Aberto"].sum()
+            for nv in grp_tmp_w[grp_tmp_w > 0].index:
+                rep_win[int(nv)] = rep_win.get(int(nv), 0) + 1
+
+    st.success(f"{len(arquivos)} arquivo(s) lido(s) e organizado(s) em {len(dias_ordenados)} dia(s) (mais recente primeiro).")
+
     for idx_dia, bloco in enumerate(dias_ordenados):
-        st.markdown(f"### Dia {idx_dia + 1}: {bloco['data']} — {', '.join(bloco['arquivos'])}")
+        rotulo_dia = "D0 (Mais recente)" if idx_dia == 0 else f"D-{idx_dia}"
+        st.markdown(f"### {rotulo_dia}: {bloco['data']} — {', '.join(bloco['arquivos'])}")
         df_w = pd.concat(bloco["win"], ignore_index=True) if bloco["win"] else pd.DataFrame(columns=["Nivel", "Saldo", "Aberto", "Tipo"])
         fig_w, leg_w = montar_grafico_e_legenda(df_w, win_ref, bloco["data"], rep_win)
         if fig_w is not None:
@@ -432,6 +467,7 @@ if arquivos:
             st.markdown(leg_w, unsafe_allow_html=True)
         else:
             st.info("Sem séries de opções de ações/IBOV neste dia.")
+
 
     st.markdown("### 📟 GERADOR DE INDICADOR PROFIT PRO — VALOR REAL EM ABERTO (WIN / IBOV)")
     opcoes_ntsl = ["Consolidado (Todos os dias enviados)"] + [f"{b['data']}" for b in dias_ordenados]
