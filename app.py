@@ -211,7 +211,7 @@ def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
         "win": pd.DataFrame(reg_win, columns=["Nivel", "Saldo", "Total", "Tipo"]),
         "wdo": pd.DataFrame(reg_wdo, columns=["Nivel", "Saldo", "Total", "Tipo"]),
     }
-def montar_grafico_e_legenda(df_dia, spot_ref, nome_ativo, data_dia, fmt_n="{:,.0f}"):
+def montar_grafico_e_legenda(df_dia, spot_ref, nome_ativo, data_dia, repeticoes_map, fmt_n="{:,.0f}"):
     if df_dia.empty:
         return None, ""
     grp = df_dia.groupby("Nivel").agg(Saldo=("Saldo", "sum"), Total=("Total", "sum")).sort_index()
@@ -267,23 +267,51 @@ def montar_grafico_e_legenda(df_dia, spot_ref, nome_ativo, data_dia, fmt_n="{:,.
         margin=dict(l=70, r=20, t=42, b=22),
     )
 
-    nv_compra = int(grp["Saldo"].idxmax())
-    val_compra = float(grp["Saldo"].max())
-    nv_venda = int(grp["Saldo"].idxmin())
-    val_venda = float(grp["Saldo"].min())
-    nc_txt = fmt_n.format(nv_compra).replace(",", ".")
-    nv_txt = fmt_n.format(nv_venda).replace(",", ".")
-    vc_txt = f"{val_compra:,.0f}".replace(",", ".")
-    vv_txt = f"{abs(val_venda):,.0f}".replace(",", ".")
+    def _fmt_lista(serie_sub):
+        if serie_sub.empty:
+            return "nenhum"
+        itens = []
+        for nv_k, val_k in serie_sub.items():
+            nv_txt = fmt_n.format(int(nv_k)).replace(",", ".")
+            cor_txt = "#00E676" if val_k >= 0 else "#FF5252"
+            sinal_txt = "+" if val_k >= 0 else "-"
+            qtd_rep = repeticoes_map.get(int(nv_k), 1)
+            marca_rep = f" <i>({qtd_rep} dias)</i>" if qtd_rep > 1 else ""
+            itens.append(
+                f'<b>{nv_txt}</b> (<span style="color:{cor_txt};">{sinal_txt}{abs(val_k):,.0f}</span>){marca_rep}'.replace(",", ".")
+            )
+        return " &nbsp;|&nbsp; ".join(itens)
+
+    acima_df = grp[grp.index > spot_ref].copy()
+    acima_df["Forca"] = acima_df["Saldo"].abs()
+    top3_acima = acima_df.sort_values("Forca", ascending=False).head(3)["Saldo"]
+
+    abaixo_df = grp[grp.index < spot_ref].copy()
+    abaixo_df["Forca"] = abaixo_df["Saldo"].abs()
+    top3_abaixo = abaixo_df.sort_values("Forca", ascending=False).head(3)["Saldo"]
+
+    repetidos_dia = sorted(
+        [int(nv) for nv in grp.index if repeticoes_map.get(int(nv), 1) > 1],
+        key=lambda nv: abs(float(grp.loc[nv, "Saldo"])),
+        reverse=True,
+    )
+    if repetidos_dia:
+        rep_txt = " &nbsp;|&nbsp; ".join(
+            f"<b>{fmt_n.format(nv).replace(',', '.')}</b> ({repeticoes_map[nv]} dias)"
+            for nv in repetidos_dia[:6]
+        )
+    else:
+        rep_txt = "nenhum (envie 2 ou mais dias para detectar repetições)"
 
     legenda = (
         f'<div class="legenda-box">'
-        f'<b>Como ler este gráfico ({nome_ativo} — {data_dia}):</b><br>'
-        f'• <span style="color:#00E676;"><b>Barras verdes (direita):</b></span> mais Calls que Puts (predomínio comprador). '
-        f'Maior concentração em <b>{nc_txt}</b> (saldo +{vc_txt} contratos).<br>'
-        f'• <span style="color:#FF5252;"><b>Barras vermelhas (esquerda):</b></span> mais Puts que Calls (predomínio vendedor/defesa). '
-        f'Maior concentração em <b>{nv_txt}</b> (saldo -{vv_txt} contratos).<br>'
-        f'• <span style="color:#00E5FF;"><b>Linha azul tracejada:</b></span> preço de referência informado ({fmt_n.format(spot_ref).replace(",", ".")}).'
+        f'<b>Resumo automático ({nome_ativo} — {data_dia}):</b><br>'
+        f'• <b>3 maiores acima de REF:</b> {_fmt_lista(top3_acima)}<br>'
+        f'• <b>3 maiores abaixo de REF:</b> {_fmt_lista(top3_abaixo)}<br>'
+        f'• <span style="color:#FFD600;"><b>Níveis repetidos em mais de 1 dia:</b></span> {rep_txt}<br>'
+        f'• <span style="color:#00E676;"><b>Verde (+):</b></span> mais Calls que Puts &nbsp;|&nbsp; '
+        f'<span style="color:#FF5252;"><b>Vermelho (-):</b></span> mais Puts que Calls &nbsp;|&nbsp; '
+        f'<span style="color:#00E5FF;"><b>Linha azul:</b></span> REF ({fmt_n.format(spot_ref).replace(",", ".")}).'
         f'</div>'
     )
     return fig, legenda
@@ -329,6 +357,21 @@ if arquivos:
                 por_dia[chave]["wdo"].append(item["wdo"])
 
     dias_ordenados = sorted(por_dia.values(), key=lambda x: x["ordem"])
+
+    rep_win = {}
+    rep_wdo = {}
+    for bloco in dias_ordenados:
+        if bloco["win"]:
+            df_tmp_w = pd.concat(bloco["win"], ignore_index=True)
+            grp_tmp_w = df_tmp_w.groupby("Nivel")["Saldo"].sum()
+            for nv in grp_tmp_w[grp_tmp_w != 0].index:
+                rep_win[int(nv)] = rep_win.get(int(nv), 0) + 1
+        if bloco["wdo"]:
+            df_tmp_d = pd.concat(bloco["wdo"], ignore_index=True)
+            grp_tmp_d = df_tmp_d.groupby("Nivel")["Saldo"].sum()
+            for nv in grp_tmp_d[grp_tmp_d != 0].index:
+                rep_wdo[int(nv)] = rep_wdo.get(int(nv), 0) + 1
+
     st.success(f"{len(arquivos)} arquivo(s) lido(s) e organizado(s) em {len(dias_ordenados)} dia(s).")
 
     for idx_dia, bloco in enumerate(dias_ordenados):
@@ -338,14 +381,14 @@ if arquivos:
 
         col_w, col_d = st.columns(2)
         with col_w:
-            fig_w, leg_w = montar_grafico_e_legenda(df_w, win_ref, "WIN / IBOV", bloco["data"], "{:,.0f}")
+            fig_w, leg_w = montar_grafico_e_legenda(df_w, win_ref, "WIN / IBOV", bloco["data"], rep_win, "{:,.0f}")
             if fig_w is not None:
                 st.plotly_chart(fig_w, use_container_width=True, key=f"pos_win_{idx_dia}")
                 st.markdown(leg_w, unsafe_allow_html=True)
             else:
                 st.info("Sem séries de opções de ações/IBOV neste dia.")
         with col_d:
-            fig_d, leg_d = montar_grafico_e_legenda(df_d, wdo_ref, "Dólar WDO", bloco["data"], "{:.0f}")
+            fig_d, leg_d = montar_grafico_e_legenda(df_d, wdo_ref, "Dólar WDO", bloco["data"], rep_wdo, "{:.0f}")
             if fig_d is not None:
                 st.plotly_chart(fig_d, use_container_width=True, key=f"pos_wdo_{idx_dia}")
                 st.markdown(leg_d, unsafe_allow_html=True)
