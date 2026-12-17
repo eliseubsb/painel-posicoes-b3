@@ -8,7 +8,7 @@ from pypdf import PdfReader
 import plotly.graph_objects as go
 
 st.set_page_config(
-    page_title="Leitor de Posições B3 (Até 50 Arquivos)",
+    page_title="Leitor de Posições B3 — WIN / IBOV (Até 50 Arquivos)",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -75,13 +75,12 @@ def extrair_data_nome(nome_arq, fallback):
     if m_iso:
         return f"{m_iso.group(3)}/{m_iso.group(2)}/{m_iso.group(1)}", f"{m_iso.group(1)}{m_iso.group(2)}{m_iso.group(3)}"
     return fallback, nome_arq
-def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
+def ler_arquivo_posicoes(arq, win_ref):
     nome_up = arq.name.upper()
     arq.seek(0)
     raw = arq.read()
     data_label, ordem_chave = extrair_data_nome(nome_up, arq.name)
     reg_win = []
-    reg_wdo = []
 
     if nome_up.endswith(".ZIP"):
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -109,10 +108,10 @@ def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
                     tp_m = linha[24:27].strip()
                     if tp_m not in ("070", "080"):
                         continue
-                    tot_neg = int(linha[147:152])
                     qtd_tit = int(linha[152:170])
                     strike = int(linha[188:201]) / 100.0
-                    qtd = max(qtd_tit, tot_neg * 100, 1)
+                    if qtd_tit <= 0:
+                        continue
                     tipo = "Call" if tp_m == "070" else "Put"
                     sinal = 1 if tipo == "Call" else -1
                     pref = tk[:4]
@@ -120,12 +119,7 @@ def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
                         dist = (strike / spots_arq[pref]) - 1.0
                         if abs(dist) <= 0.085:
                             nivel = int(round((win_ref * (1.0 + dist)) / 250.0)) * 250
-                            reg_win.append({"Nivel": nivel, "Saldo": sinal * qtd, "Total": qtd, "Tipo": tipo})
-                    elif (tk.startswith("DOL") or tk.startswith("WDO")) and strike > 3000:
-                        dist = (strike / wdo_ref) - 1.0
-                        if abs(dist) <= 0.085:
-                            nivel = int(round(strike / 10.0)) * 10
-                            reg_wdo.append({"Nivel": nivel, "Saldo": sinal * qtd, "Total": qtd, "Tipo": tipo})
+                            reg_win.append({"Nivel": nivel, "Saldo": sinal * qtd_tit, "Aberto": qtd_tit, "Tipo": tipo})
             elif csvs:
                 raw = z.open(csvs[0]).read()
                 nome_up = csvs[0].upper()
@@ -147,7 +141,6 @@ def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
         col_tp = next((c for c in df_c.columns if any(k in c for k in ("TIPO", "OPCAO", "SIDE"))), "")
         col_oi = next((c for c in df_c.columns if any(k in c for k in ("ABERTO", "OPEN", "CONTRATOS", "QUANTIDADE", "VOLUME", "OI"))), None)
         pref_nome = next((p for p in ATIVOS_BOLSA if p in nome_up), None)
-        dolar_nome = ("DOL" in nome_up) or ("WDO" in nome_up)
 
         if col_st:
             for _, row in df_c.iterrows():
@@ -159,13 +152,15 @@ def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
                     continue
                 if strike <= 0:
                     continue
-                qtd = 10
+                qtd = 0
                 if col_oi and pd.notna(row[col_oi]):
                     val_oi = str(row[col_oi])
                     try:
-                        qtd = max(int(float(val_oi.replace(".", "").replace(",", ".") if "," in val_oi else val_oi)), 1)
+                        qtd = int(float(val_oi.replace(".", "").replace(",", ".") if "," in val_oi else val_oi))
                     except Exception:
-                        qtd = 10
+                        qtd = 0
+                if qtd <= 0:
+                    continue
                 tipo = inferir_tipo(tk, row[col_tp] if col_tp else "")
                 sinal = 1 if tipo == "Call" else -1
                 pref = tk[:4] if tk[:4] in ATIVOS_BOLSA else pref_nome
@@ -173,22 +168,20 @@ def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
                     dist = (strike / ATIVOS_BOLSA[pref]) - 1.0
                     if abs(dist) <= 0.085:
                         nivel = int(round((win_ref * (1.0 + dist)) / 250.0)) * 250
-                        reg_win.append({"Nivel": nivel, "Saldo": sinal * qtd, "Total": qtd, "Tipo": tipo})
-                elif (tk.startswith("DOL") or tk.startswith("WDO") or (pref is None and dolar_nome)) and strike > 3000:
-                    if abs((strike / wdo_ref) - 1.0) <= 0.085:
-                        nivel = int(round(strike / 10.0)) * 10
-                        reg_wdo.append({"Nivel": nivel, "Saldo": sinal * qtd, "Total": qtd, "Tipo": tipo})
+                        reg_win.append({"Nivel": nivel, "Saldo": sinal * qtd, "Aberto": qtd, "Tipo": tipo})
 
     elif nome_up.endswith(".PDF"):
         reader = PdfReader(io.BytesIO(raw))
         texto_pdf = "\n".join(p.extract_text() or "" for p in reader.pages).upper()
-        padrao = re.compile(r"\b([A-Z]{4}[A-X]\d{1,3}|DOL[A-X]\d{1,4}|WDO[A-X]\d{1,4})\b[^\n]*?(\d{1,4}[.,]\d{2})[^\n]*?(\d[\d.]*)")
+        padrao = re.compile(r"\b([A-Z]{4}[A-X]\d{1,3})\b[^\n]*?(\d{1,4}[.,]\d{2})[^\n]*?(\d[\d.]*)")
         for m in padrao.finditer(texto_pdf):
             tk = m.group(1)
             try:
                 strike = float(m.group(2).replace(".", "").replace(",", ".")) if "," in m.group(2) else float(m.group(2))
-                qtd = max(int(m.group(3).replace(".", "")), 1)
+                qtd = int(m.group(3).replace(".", ""))
             except Exception:
+                continue
+            if qtd <= 0:
                 continue
             tipo = inferir_tipo(tk)
             sinal = 1 if tipo == "Call" else -1
@@ -197,24 +190,19 @@ def ler_arquivo_posicoes(arq, win_ref, wdo_ref):
                 dist = (strike / ATIVOS_BOLSA[pref]) - 1.0
                 if abs(dist) <= 0.085:
                     nivel = int(round((win_ref * (1.0 + dist)) / 250.0)) * 250
-                    reg_win.append({"Nivel": nivel, "Saldo": sinal * qtd, "Total": qtd, "Tipo": tipo})
-            elif (tk.startswith("DOL") or tk.startswith("WDO")) and strike > 3000:
-                if abs((strike / wdo_ref) - 1.0) <= 0.085:
-                    nivel = int(round(strike / 10.0)) * 10
-                    reg_wdo.append({"Nivel": nivel, "Saldo": sinal * qtd, "Total": qtd, "Tipo": tipo})
+                    reg_win.append({"Nivel": nivel, "Saldo": sinal * qtd, "Aberto": qtd, "Tipo": tipo})
 
     return {
         "data": data_label,
         "ordem": ordem_chave,
         "arquivo": arq.name,
-        "win": pd.DataFrame(reg_win, columns=["Nivel", "Saldo", "Total", "Tipo"]),
-        "wdo": pd.DataFrame(reg_wdo, columns=["Nivel", "Saldo", "Total", "Tipo"]),
+        "win": pd.DataFrame(reg_win, columns=["Nivel", "Saldo", "Aberto", "Tipo"]),
     }
-def montar_grafico_e_legenda(df_dia, spot_ref, nome_ativo, data_dia, repeticoes_map, fmt_n="{:,.0f}"):
+def montar_grafico_e_legenda(df_dia, spot_ref, data_dia, repeticoes_map):
     if df_dia.empty:
         return None, ""
-    grp = df_dia.groupby("Nivel").agg(Saldo=("Saldo", "sum"), Total=("Total", "sum")).sort_index()
-    y_lbl = [fmt_n.format(k).replace(",", ".") for k in grp.index]
+    grp = df_dia.groupby("Nivel").agg(Saldo=("Saldo", "sum"), Aberto=("Aberto", "sum")).sort_index()
+    y_lbl = [f"{int(k):,}".replace(",", ".") for k in grp.index]
     spot_idx = int(np.abs(np.array(grp.index) - spot_ref).argmin())
     max_x = max(float(np.percentile(grp["Saldo"].abs(), 92)), 100.0) * 2.25
 
@@ -249,54 +237,56 @@ def montar_grafico_e_legenda(df_dia, spot_ref, nome_ativo, data_dia, repeticoes_
         line_dash="dash",
         line_color="#00E5FF",
         line_width=2,
-        annotation_text=f"REF: {fmt_n.format(spot_ref).replace(',', '.')}",
+        annotation_text=f"REF: {int(spot_ref):,}".replace(",", "."),
         annotation_position="top left",
         annotation_font=dict(color="#00E5FF", size=11),
     )
     fig.update_layout(
-        title=dict(text=f"{nome_ativo} • Dia {data_dia}", font=dict(size=13, color="#FFFFFF")),
+        title=dict(text=f"WIN / IBOV • Dia {data_dia}", font=dict(size=13, color="#FFFFFF")),
         paper_bgcolor="#090C10",
         plot_bgcolor="#0D1117",
         font=dict(color="#F8FAFC", size=11),
-        height=560,
+        height=580,
         showlegend=False,
         xaxis=dict(range=[-max_x, max_x], gridcolor="#1C2128", zerolinecolor="#475569"),
         yaxis=dict(gridcolor="#1C2128", type="category", tickfont=dict(size=10, color="#FFFFFF")),
         annotations=anot,
-        margin=dict(l=70, r=20, t=42, b=22),
+        margin=dict(l=72, r=20, t=42, b=22),
     )
 
-    def _fmt_lista(serie_sub):
-        if serie_sub.empty:
+    def _fmt_lista(df_sub):
+        if df_sub.empty:
             return "nenhum"
         itens = []
-        for nv_k, val_k in serie_sub.items():
-            nv_txt = fmt_n.format(int(nv_k)).replace(",", ".")
+        for nv_k, row_k in df_sub.iterrows():
+            val_k = float(row_k["Saldo"])
+            ab_k = int(row_k["Aberto"])
+            nv_txt = f"{int(nv_k):,}".replace(",", ".")
             cor_txt = "#00E676" if val_k >= 0 else "#FF5252"
             sinal_txt = "+" if val_k >= 0 else "-"
             qtd_rep = repeticoes_map.get(int(nv_k), 1)
             marca_rep = f" <i>({qtd_rep} dias)</i>" if qtd_rep > 1 else ""
             itens.append(
-                f'<b>{nv_txt}</b> (<span style="color:{cor_txt};">{sinal_txt}{abs(val_k):,.0f}</span>){marca_rep}'.replace(",", ".")
+                f'<b>{nv_txt}</b> (<span style="color:{cor_txt};">{sinal_txt}{abs(val_k):,.0f}</span> | Real: {ab_k:,}){marca_rep}'.replace(",", ".")
             )
         return " &nbsp;|&nbsp; ".join(itens)
 
     acima_df = grp[grp.index > spot_ref].copy()
-    acima_df["Forca"] = acima_df["Saldo"].abs()
-    top3_acima = acima_df.sort_values("Forca", ascending=False).head(3)["Saldo"]
+    acima_df["Forca"] = acima_df["Aberto"]
+    top3_acima = acima_df.sort_values("Forca", ascending=False).head(3)
 
     abaixo_df = grp[grp.index < spot_ref].copy()
-    abaixo_df["Forca"] = abaixo_df["Saldo"].abs()
-    top3_abaixo = abaixo_df.sort_values("Forca", ascending=False).head(3)["Saldo"]
+    abaixo_df["Forca"] = abaixo_df["Aberto"]
+    top3_abaixo = abaixo_df.sort_values("Forca", ascending=False).head(3)
 
     repetidos_dia = sorted(
         [int(nv) for nv in grp.index if repeticoes_map.get(int(nv), 1) > 1],
-        key=lambda nv: abs(float(grp.loc[nv, "Saldo"])),
+        key=lambda nv: float(grp.loc[nv, "Aberto"]),
         reverse=True,
     )
     if repetidos_dia:
         rep_txt = " &nbsp;|&nbsp; ".join(
-            f"<b>{fmt_n.format(nv).replace(',', '.')}</b> ({repeticoes_map[nv]} dias)"
+            f"<b>{nv:,}</b> ({repeticoes_map[nv]} dias)".replace(",", ".")
             for nv in repetidos_dia[:6]
         )
     else:
@@ -304,18 +294,67 @@ def montar_grafico_e_legenda(df_dia, spot_ref, nome_ativo, data_dia, repeticoes_
 
     legenda = (
         f'<div class="legenda-box">'
-        f'<b>Resumo automático ({nome_ativo} — {data_dia}):</b><br>'
+        f'<b>Resumo automático (WIN / IBOV — {data_dia}):</b><br>'
         f'• <b>3 maiores acima de REF:</b> {_fmt_lista(top3_acima)}<br>'
         f'• <b>3 maiores abaixo de REF:</b> {_fmt_lista(top3_abaixo)}<br>'
         f'• <span style="color:#FFD600;"><b>Níveis repetidos em mais de 1 dia:</b></span> {rep_txt}<br>'
         f'• <span style="color:#00E676;"><b>Verde (+):</b></span> mais Calls que Puts &nbsp;|&nbsp; '
         f'<span style="color:#FF5252;"><b>Vermelho (-):</b></span> mais Puts que Calls &nbsp;|&nbsp; '
-        f'<span style="color:#00E5FF;"><b>Linha azul:</b></span> REF ({fmt_n.format(spot_ref).replace(",", ".")}).'
-        f'</div>'
+        f'<span style="color:#00E5FF;"><b>Linha azul:</b></span> REF ({int(spot_ref):,}).'.replace(",", ".")
+        + '</div>'
     )
     return fig, legenda
-st.title("📊 Leitor Diário de Posições B3 (Até 50 Arquivos)")
-st.caption("Suba até 50 arquivos (.ZIP, .CSV ou .PDF) de uma vez. Arquivos da mesma data são somados automaticamente e cada dia ganha seu próprio gráfico com legenda simples.")
+
+def gerar_ntsl_aberto_real(df_base, spot_ref, rep_map, tag_periodo, max_linhas=24):
+    if df_base.empty:
+        return "// Sem dados suficientes para gerar o indicador."
+    grp = df_base.groupby("Nivel").agg(Saldo=("Saldo", "sum"), Aberto=("Aberto", "sum")).reset_index()
+    grp = grp[grp["Aberto"] > 0].sort_values("Aberto", ascending=False).head(max_linhas).sort_values("Nivel", ascending=False)
+    if grp.empty:
+        return "// Nenhum nivel com quantidade real encontrada."
+    max_ab = max(float(grp["Aberto"].max()), 1.0)
+    linhas_ntsl = ""
+    for _, r in grp.iterrows():
+        nv = int(r["Nivel"])
+        ab = int(r["Aberto"])
+        sd = int(r["Saldo"])
+        esp = int(np.clip(round((ab / max_ab) * 4), 1, 4))
+        est = 0 if esp >= 3 else 1
+        cor = "clLime" if sd >= 0 else "clRed"
+        lado = "CALLS" if sd >= 0 else "PUTS"
+        ab_txt = f"{ab:,}".replace(",", ".")
+        sd_txt = f"{sd:+,}".replace(",", ".")
+        dias_n = rep_map.get(nv, 1)
+        rot = f"{lado} | Aberto Real: {ab_txt} | Saldo: {sd_txt} | {dias_n}d"
+        linhas_ntsl += f'    HorizontalLineCustom(Round(({nv}.0 + DeltaPts) / 5) * 5, {cor}, {esp}, {est}, "{rot}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
+
+    return (
+        "// =========================================================================\n"
+        f"// PAINEL POSICOES B3 • WIN / IBOV — VALOR REAL EM ABERTO ({tag_periodo})\n"
+        "// =========================================================================\n"
+        "input\n"
+        "  Abertura_Pregao(0); // Digite a abertura exata ou deixe 0 para manter base\n\n"
+        "var\n"
+        "  linesDrawn : boolean;\n"
+        "  DeltaPts, SpotPlot : float;\n\n"
+        "begin\n"
+        "  if (Abertura_Pregao > 0) then\n"
+        f"    DeltaPts := Abertura_Pregao - {float(spot_ref):.1f}\n"
+        "  else\n"
+        "    DeltaPts := 0.0;\n\n"
+        f"  SpotPlot := Round(({float(spot_ref):.1f} + DeltaPts) / 5) * 5;\n"
+        "  Plot(SpotPlot);\n"
+        "  SetPlotColor(1, clAqua);\n"
+        "  SetPlotWidth(1, 2);\n\n"
+        "  if (not linesDrawn) then\n"
+        "  begin\n"
+        f"{linhas_ntsl}"
+        "    linesDrawn := true;\n"
+        "  end;\n"
+        "end;"
+    )
+st.title("📊 Leitor Diário de Posições B3 — WIN / IBOV (Até 50 Arquivos)")
+st.caption("Suba até 50 arquivos (.ZIP, .CSV ou .PDF) de uma vez. Cada dia gera seu próprio gráfico com legenda simples e o gerador do Profit Pro exibe o valor real em aberto por nível.")
 
 with st.expander("📖 Guia Rápido de Leitura (Calls − Puts • Vários Dias • Toque no 1 Minuto)", expanded=True):
     st.markdown(
@@ -334,20 +373,16 @@ with st.expander("📖 Guia Rápido de Leitura (Calls − Puts • Vários Dias 
 <b>3. Validação no toque (1 minuto do Profit Pro)</b><br>
 • <b>Rejeição (pavio + agressão contrária):</b> favorece reversão/realização de volta para a faixa anterior.<br>
 • <b>Rompimento (fechamento fora + agressão a favor):</b> evite ir contra; o nível tende a virar apoio até a próxima barra grande.<br>
-• <b>Cruzou devagar e sem volume:</b> trate como ruído e aguarde confirmação clara no candle (o <code>COTAHIST</code> mistura séries e vencimentos, então o candle ao vivo é o filtro final).
+• <b>Cruzou devagar e sem volume:</b> trate como ruído e aguarde confirmação clara no candle (no <code>.CSV</code> de Posições em Aberto entra o estoque real em aberto; no <code>COTAHIST .ZIP</code> entra a quantidade real de títulos negociados).
 </div>
 """,
         unsafe_allow_html=True,
     )
 
-c1, c2 = st.columns(2)
-with c1:
-    win_ref = st.number_input("Referência WIN / IBOV (Pts)", value=163550, step=50)
-with c2:
-    wdo_ref = st.number_input("Referência Dólar WDO (Pts)", value=5785.0, step=2.5)
+win_ref = st.number_input("Referência WIN / IBOV (Pts)", value=163550, step=50)
 
 arquivos = st.file_uploader(
-    "Selecione até 50 arquivos de posições ou negócios da B3 (.ZIP, .CSV ou .PDF):",
+    "Selecione até 50 arquivos de posições em aberto ou negócios da B3 (.ZIP, .CSV ou .PDF):",
     type=["zip", "csv", "pdf"],
     accept_multiple_files=True,
     key="up_50_posicoes",
@@ -360,7 +395,7 @@ if arquivos:
 
     por_dia = {}
     for arq in arquivos:
-        item = ler_arquivo_posicoes(arq, win_ref, wdo_ref)
+        item = ler_arquivo_posicoes(arq, win_ref)
         chave = item["data"]
         if chave not in por_dia:
             por_dia[chave] = {
@@ -368,52 +403,55 @@ if arquivos:
                 "ordem": item["ordem"],
                 "arquivos": [item["arquivo"]],
                 "win": [item["win"]] if not item["win"].empty else [],
-                "wdo": [item["wdo"]] if not item["wdo"].empty else [],
             }
         else:
             por_dia[chave]["arquivos"].append(item["arquivo"])
             if not item["win"].empty:
                 por_dia[chave]["win"].append(item["win"])
-            if not item["wdo"].empty:
-                por_dia[chave]["wdo"].append(item["wdo"])
 
     dias_ordenados = sorted(por_dia.values(), key=lambda x: x["ordem"])
 
     rep_win = {}
-    rep_wdo = {}
+    todos_dfs = []
     for bloco in dias_ordenados:
         if bloco["win"]:
             df_tmp_w = pd.concat(bloco["win"], ignore_index=True)
-            grp_tmp_w = df_tmp_w.groupby("Nivel")["Saldo"].sum()
-            for nv in grp_tmp_w[grp_tmp_w != 0].index:
+            todos_dfs.append(df_tmp_w)
+            grp_tmp_w = df_tmp_w.groupby("Nivel")["Aberto"].sum()
+            for nv in grp_tmp_w[grp_tmp_w > 0].index:
                 rep_win[int(nv)] = rep_win.get(int(nv), 0) + 1
-        if bloco["wdo"]:
-            df_tmp_d = pd.concat(bloco["wdo"], ignore_index=True)
-            grp_tmp_d = df_tmp_d.groupby("Nivel")["Saldo"].sum()
-            for nv in grp_tmp_d[grp_tmp_d != 0].index:
-                rep_wdo[int(nv)] = rep_wdo.get(int(nv), 0) + 1
 
     st.success(f"{len(arquivos)} arquivo(s) lido(s) e organizado(s) em {len(dias_ordenados)} dia(s).")
 
     for idx_dia, bloco in enumerate(dias_ordenados):
         st.markdown(f"### Dia {idx_dia + 1}: {bloco['data']} — {', '.join(bloco['arquivos'])}")
-        df_w = pd.concat(bloco["win"], ignore_index=True) if bloco["win"] else pd.DataFrame(columns=["Nivel", "Saldo", "Total", "Tipo"])
-        df_d = pd.concat(bloco["wdo"], ignore_index=True) if bloco["wdo"] else pd.DataFrame(columns=["Nivel", "Saldo", "Total", "Tipo"])
+        df_w = pd.concat(bloco["win"], ignore_index=True) if bloco["win"] else pd.DataFrame(columns=["Nivel", "Saldo", "Aberto", "Tipo"])
+        fig_w, leg_w = montar_grafico_e_legenda(df_w, win_ref, bloco["data"], rep_win)
+        if fig_w is not None:
+            st.plotly_chart(fig_w, use_container_width=True, key=f"pos_win_{idx_dia}")
+            st.markdown(leg_w, unsafe_allow_html=True)
+        else:
+            st.info("Sem séries de opções de ações/IBOV neste dia.")
 
-        col_w, col_d = st.columns(2)
-        with col_w:
-            fig_w, leg_w = montar_grafico_e_legenda(df_w, win_ref, "WIN / IBOV", bloco["data"], rep_win, "{:,.0f}")
-            if fig_w is not None:
-                st.plotly_chart(fig_w, use_container_width=True, key=f"pos_win_{idx_dia}")
-                st.markdown(leg_w, unsafe_allow_html=True)
-            else:
-                st.info("Sem séries de opções de ações/IBOV neste dia.")
-        with col_d:
-            fig_d, leg_d = montar_grafico_e_legenda(df_d, wdo_ref, "Dólar WDO", bloco["data"], rep_wdo, "{:.0f}")
-            if fig_d is not None:
-                st.plotly_chart(fig_d, use_container_width=True, key=f"pos_wdo_{idx_dia}")
-                st.markdown(leg_d, unsafe_allow_html=True)
-            else:
-                st.info("Sem séries de opções de dólar (DOL/WDO) neste dia (o COTAHIST .ZIP não inclui derivativos de câmbio).")
+    st.markdown("### 📟 GERADOR DE INDICADOR PROFIT PRO — VALOR REAL EM ABERTO (WIN / IBOV)")
+    opcoes_ntsl = ["Consolidado (Todos os dias enviados)"] + [f"{b['data']}" for b in dias_ordenados]
+    escolha_dia = st.selectbox("Escolha qual base exportar para o Profit Pro:", opcoes_ntsl)
+    if escolha_dia.startswith("Consolidado"):
+        df_export = pd.concat(todos_dfs, ignore_index=True) if todos_dfs else pd.DataFrame(columns=["Nivel", "Saldo", "Aberto", "Tipo"])
+        tag_exp = f"{len(dias_ordenados)}_DIAS"
+    else:
+        bloco_sel = next(b for b in dias_ordenados if b["data"] == escolha_dia)
+        df_export = pd.concat(bloco_sel["win"], ignore_index=True) if bloco_sel["win"] else pd.DataFrame(columns=["Nivel", "Saldo", "Aberto", "Tipo"])
+        tag_exp = escolha_dia.replace("/", "-")
+
+    codigo_ntsl = gerar_ntsl_aberto_real(df_export, win_ref, rep_win, tag_exp)
+    st.download_button(
+        "📥 Baixar Indicador WIN — Valor Real em Aberto (.txt)",
+        codigo_ntsl,
+        f"WIN_Aberto_Real_{tag_exp}_Profit.txt",
+        "text/plain",
+        key="dl_aberto_real_win",
+    )
+    st.code(codigo_ntsl, language="text")
 else:
-    st.info("Envie de 1 a 50 arquivos (.ZIP, .CSV ou .PDF) acima para gerar um gráfico individual por dia com legenda explicativa.")
+    st.info("Envie de 1 a 50 arquivos (.ZIP, .CSV ou .PDF) acima para gerar os gráficos diários e o indicador com o valor real em aberto.")
